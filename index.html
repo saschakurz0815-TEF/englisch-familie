@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="de" data-theme="pokemon">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ctext y=%27.9em%27 font-size=%2790%27%3E%F0%9F%90%BC%3C/text%3E%3C/svg%3E">
+<title>Englisch</title>
+<style>
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f4f6fb;color:#1c2330}
+#gate{max-width:380px;margin:12vh auto;padding:24px;background:#fff;border-radius:18px;box-shadow:0 6px 24px rgba(0,0,0,.08)}
+#gate h1{margin:0 0 6px;font-size:22px}
+#gate p{margin:6px 0 14px;color:#566}
+#gate input[type=password]{width:100%;box-sizing:border-box;font-size:18px;padding:12px;border:1px solid #c8d0e0;border-radius:10px}
+#gate label{display:block;margin:12px 0;font-size:15px}
+#gate button{width:100%;font-size:18px;padding:12px;border:0;border-radius:10px;background:#3d6df2;color:#fff;cursor:pointer}
+#gate button:disabled{opacity:.6}
+#msg{min-height:1.4em;margin-top:10px;color:#b00020}
+</style>
+</head>
+<body>
+<div id="gate" hidden>
+  <h1>Englisch</h1>
+  <p>Familienbereich. Bitte das Passwort eingeben.</p>
+  <form id="f"><input id="pw" type="password" autocomplete="current-password" aria-label="Passwort" autofocus>
+  <label><input id="rem" type="checkbox" checked> Auf diesem Gerät merken</label>
+  <button id="go" type="submit">Öffnen</button></form>
+  <div id="msg" role="status"></div>
+</div>
+<div id="app"></div>
+<script>
+(function () {
+  'use strict';
+  var SALT = 'KewMyqO2Jc41xnqKGpQztQ==', ITER = 600000, CHECK = 'sTxaSujUVBQqFWlnDtYaSucEVNUp1tWM5w+vGv1iiMxpMw==', KEYSTORE = 'gl1site:key:v1';
+  var gate = document.getElementById('gate'), msg = document.getElementById('msg'), go = document.getElementById('go');
+  var enc = new TextEncoder(), dec = new TextDecoder();
+  function b64(s) { var r = atob(s), b = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) b[i] = r.charCodeAt(i); return b; }
+  function toB64(u8) { var s = ''; for (var i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]); return btoa(s); }
+  function open(key, buf) { var u = new Uint8Array(buf); return crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(0, 12) }, key, u.slice(12)); }
+  function derive(pw) {
+    return crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveKey'])
+      .then(function (k) { return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(SALT), iterations: ITER }, k, { name: 'AES-GCM', length: 256 }, true, ['decrypt']); });
+  }
+  function verify(key) { return open(key, b64(CHECK)).then(function (p) { if (dec.decode(p) !== 'GL1-OK') throw new Error('x'); return key; }); }
+  function get(f) { return fetch(f).then(function (r) { if (!r.ok) throw new Error(f); return r.arrayBuffer(); }); }
+
+  function start(key) {
+    msg.style.color = '#566'; msg.textContent = 'Wird geladen …';
+    return get('d/m.bin').then(function (b) { return open(key, b); }).then(function (p) {
+      var m = JSON.parse(dec.decode(p)), all = [].concat(m.styles, m.scripts, m.assets), data = {};
+      return Promise.all(all.map(function (e) { return get(e.f).then(function (b) { return open(key, b); }).then(function (d) { data[e.f] = d; }); })).then(function () {
+        window.GL1_ASSETS = {};
+        m.assets.forEach(function (a) { window.GL1_ASSETS[a.p] = URL.createObjectURL(new Blob([data[a.f]], { type: a.t })); });
+        m.styles.forEach(function (s) { var st = document.createElement('style'); st.textContent = dec.decode(data[s.f]); document.head.appendChild(st); });
+        window.GL1_PACKLOAD = function (pp, cb) {
+          var e = (m.packs || []).filter(function (x) { return x.p === pp; })[0];
+          if (!e) { cb(false); return; }
+          get(e.f).then(function (b) { return open(key, b); }).then(function (d) {
+            return new Response(new Blob([d]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+          }).then(function (u) { var sc = document.createElement('script'); sc.text = dec.decode(u); document.head.appendChild(sc); cb(true); }).catch(function () { cb(false); });
+        };
+        gate.remove();
+        m.scripts.forEach(function (s) { var sc = document.createElement('script'); sc.text = dec.decode(data[s.f]); document.body.appendChild(sc); });
+      });
+    });
+  }
+  function unlock(pw, remember) {
+    go.disabled = true; msg.style.color = '#566'; msg.textContent = 'Prüfe …';
+    return derive(pw).then(verify).then(function (key) {
+      if (remember) return crypto.subtle.exportKey('raw', key).then(function (raw) { try { localStorage.setItem(KEYSTORE, toB64(new Uint8Array(raw))); } catch (e) { /* ohne Merken weiter */ } return key; });
+      return key;
+    }).then(start).catch(function () { go.disabled = false; msg.style.color = '#b00020'; msg.textContent = 'Das Passwort passt nicht.'; });
+  }
+  if (!window.crypto || !crypto.subtle) { gate.hidden = false; msg.textContent = 'Dieser Browser kann die Seite nicht entschlüsseln. Bitte über https öffnen.'; return; }
+  document.getElementById('f').addEventListener('submit', function (e) { e.preventDefault(); unlock(document.getElementById('pw').value, document.getElementById('rem').checked); });
+  // gemerkter Schlüssel
+  var saved = null; try { saved = localStorage.getItem(KEYSTORE); } catch (e) { /* kein Speicher */ }
+  if (saved) {
+    crypto.subtle.importKey('raw', b64(saved), { name: 'AES-GCM' }, true, ['decrypt']).then(verify).then(start)
+      .catch(function () { try { localStorage.removeItem(KEYSTORE); } catch (e) { /* egal */ } gate.hidden = false; });
+  } else gate.hidden = false;
+})();
+</script>
+</body>
+</html>
