@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="de" data-theme="pokemon">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<!-- PWA:Anfang (tools/build-site.js übernimmt diesen Block in die Anmeldeseite der verschlüsselten Fassung) -->
+<link rel="icon" type="image/svg+xml" href="pwa/icon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="pwa/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="pwa/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#64b3a8">
+<meta name="application-name" content="Englisch-Vokabel-App">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Englisch-Vokabel-App">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script>
+/* Installationsangebot des Browsers aufheben, es kommt oft vor dem Start der App. Registrierung des Service Workers: src/app-pwa.js */
+window.GL1PWA = { prompt: null };
+/* Hinweis auf eine neue Version und Hilfe bei leerer Seite. Steht hier, damit beides auch auf der Anmeldeseite und ohne die App-Skripte geht.
+ * GL1PWA.ruhig und GL1PWA.vorher setzt src/app-pwa.js: kein Hinweis während einer Runde, vor dem Neuladen noch abgleichen. */
+(function () {
+  var P = window.GL1PWA, doc = document, sw = window.isSecureContext && navigator.serviceWorker, MARK = 'gl1:neuladen';
+  var reg = null, bar = null, wait = null, box = null, later = false, stale = false, busy = false, older = false, had = !!(sw && sw.controller), born = Date.now();
+  function node(tag, css, text, click) {
+    var n = doc.createElement(tag); n.style.cssText = css; if (text) n.textContent = text;
+    if (click) { n.type = 'button'; n.addEventListener('click', click); }
+    return n;
+  }
+  function flag(v) { try { if (v === undefined) return sessionStorage.getItem(MARK); if (v) sessionStorage.setItem(MARK, v); else sessionStorage.removeItem(MARK); } catch (e) { /* ohne Merken weiter */ } return null; }
+  function limit(p, ms) { return Promise.race([Promise.resolve(p).catch(function () { /* egal */ }), new Promise(function (r) { setTimeout(r, ms); })]); }
+  function reload() { location.reload(); }
+  var FONT = 'font:600 1.0625rem/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;', BTN = FONT + 'min-height:48px;padding:10px 16px;border-radius:12px;cursor:pointer;';
+
+  // ----- Neue Version -----
+  function ready() { return stale || !!(reg && reg.waiting && reg.active); }
+  function hide() { if (bar) { bar.remove(); bar = null; doc.body.style.paddingBottom = ''; } }
+  function show() {
+    if (bar) return;
+    bar = node('div', 'position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom,0px));z-index:60;max-width:560px;margin:0 auto;display:flex;gap:8px;padding:8px;border-radius:16px;box-sizing:border-box;background:#17375e;color:#fff;border:2px solid #fff;box-shadow:0 0 0 1px #17375e,0 8px 24px rgba(0,0,0,.4)');
+    bar.id = 'gl1-neu'; bar.setAttribute('role', 'status');
+    bar.appendChild(node('button', BTN + 'flex:1 1 auto;border:0;background:#ffd95a;color:#1b2747;text-align:center', 'Neue Version bereit – tippen zum Neuladen', apply));
+    bar.appendChild(node('button', BTN + 'flex:0 0 auto;border:1px solid #fff;background:transparent;color:#fff', 'Später', function () { later = true; hide(); }));
+    doc.body.appendChild(bar); doc.body.style.paddingBottom = (bar.offsetHeight + 20) + 'px';
+  }
+  /** Zeigt den Hinweis, sobald es passt. Solange er aussteht, wird jede Sekunde nachgesehen. */
+  function look() {
+    if (busy || later || !ready()) { if (!busy) hide(); clearInterval(wait); wait = null; return; }
+    if (!wait) wait = setInterval(look, 1000);
+    if (doc.body && (!P.ruhig || P.ruhig())) show(); else hide();
+  }
+  /** Lädt neu, sobald die neue Version wirklich aktiv ist (höchstens zehn Sekunden). Früheres Neuladen kann hängen bleiben. */
+  function reloadWhenActive() {
+    var n = 0;
+    (function check() {
+      var a = reg && reg.active;
+      if (++n > 100 || !reg || (!reg.waiting && a && a.state === 'activated')) reload(); else setTimeout(check, 100);
+    })();
+  }
+  function apply() {
+    if (busy) return; busy = true;
+    if (bar) { bar.textContent = ''; bar.appendChild(node('div', FONT + 'flex:1;min-height:48px;display:flex;align-items:center;justify-content:center', 'Neue Version wird geladen …')); }
+    limit(new Promise(function (r) { r(P.vorher && P.vorher()); }), 3000).then(function () {
+      if (reg && reg.waiting) reg.waiting.postMessage({ type: 'uebernehmen' });
+      if (older && !(reg && reg.waiting)) { busy = false; P.neuLaden(true); return; }
+      reloadWhenActive();
+    });
+  }
+  /** Fragt den Server nach der aktuellen Version (sw.js wird nie aus dem Zwischenspeicher geliefert). cb(true) = es gibt eine neuere, cb(false) = gleich, cb(null) = nicht zu klären. */
+  P.pruefeVersion = function (cb) {
+    var m = doc.querySelector('meta[name="gl1-build"]');
+    if (!m || !navigator.onLine || !/^https?:$/.test(location.protocol)) { cb(null); return; }
+    limit(fetch('sw.js?v=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }), 8000).then(function (t) {
+      var x = /"version":"([^"]+)"/.exec(t || '');
+      if (!x) { cb(null); return; }
+      older = x[1] !== m.content; cb(older);
+    });
+  };
+  P.beobachte = function (r) {
+    if (!r || reg === r) { look(); return; }
+    reg = r;
+    function follow() { var w = r.installing; if (w) w.addEventListener('statechange', function () { if (w.state === 'installed') { later = false; setTimeout(look, 0); } }); }
+    r.addEventListener('updatefound', follow); follow(); look();
+  };
+  /** Ein Kurs ließ sich nicht laden. Häufige Ursache: Die Seite läuft noch in der alten Version, deren Kursdateien auf dem Server ersetzt wurden. Gibt es eine neue Version, wird sie übernommen (cb(true)), sonst cb(false). */
+  P.pruefeNeu = function (cb) {
+    var n = 0, done = false;
+    function end(v) { if (done) return; done = true; cb(v); }
+    function take() { later = false; apply(); end(true); }
+    if (ready()) { take(); return; }
+    if (!reg || !navigator.onLine) { end(false); return; }
+    limit(reg.update(), 6000).then(function () {
+      (function check() {
+        if (ready()) { take(); return; }
+        if (++n > 60 || !reg.installing) { end(false); return; } // höchstens etwa 15 Sekunden warten, solange die neue Version noch lädt
+        setTimeout(check, 250);
+      })();
+    });
+  };
+  if (sw && sw.addEventListener) sw.addEventListener('controllerchange', function () {
+    if (!had) { had = true; return; } // allererster Besuch
+    if (busy) return;
+    // Ein anderes Fenster hat gewechselt. Vor dem Start der App gleich neu laden, sonst nur den Hinweis zeigen.
+    var pw = doc.getElementById('pw');
+    if (!started() && !(pw && pw.value)) { busy = true; reloadWhenActive(); return; }
+    stale = true; later = false; look();
+  });
+
+  // ----- Leere Seite -----
+  function started() { var a = doc.getElementById('app'); return !!a && Array.prototype.some.call(a.children, function (c) { return c.nodeName !== 'NOSCRIPT'; }); }
+  /** Neu laden. Hat das schon einmal nicht geholfen, werden mit Internet auch die gespeicherten Programmdateien frisch geholt. Der Lernstand liegt woanders und bleibt. */
+  P.neuLaden = function (force) {
+    var again = flag(); flag('1');
+    if (reg && reg.waiting) { busy = true; reg.waiting.postMessage({ type: 'uebernehmen' }); reloadWhenActive(); return; }
+    if ((!again && force !== true) || !navigator.onLine || !sw || !window.caches) { reload(); return; }
+    limit(fetch('index.html', { cache: 'no-store', method: 'HEAD' }).then(function (r) {
+      if (!r.ok) return null;
+      return sw.getRegistration().then(function (r2) { return r2 && r2.unregister(); }).then(function () { return caches.keys(); }).then(function (names) {
+        return Promise.all(names.filter(function (n) { return n.indexOf('gl1-app-') === 0; }).map(function (n) { return caches.delete(n); }));
+      });
+    }), 5000).then(reload);
+  };
+  function help() {
+    var gate = doc.getElementById('gate'), age = Date.now() - born;
+    if (started()) { flag(''); if (box) box.remove(); clearInterval(watch); return; }
+    if (!doc.body || (gate && !gate.hidden)) { born = Date.now(); if (box) { box.remove(); box = null; } return; }
+    if (age < 1000) return;
+    if (!box) {
+      box = node('div', FONT + 'max-width:340px;margin:20vh auto 0;padding:20px;border-radius:16px;background:#fff;color:#1b2747;text-align:center');
+      box.id = 'gl1-hilfe'; box.setAttribute('role', 'status'); box.appendChild(node('div', '', 'Die App wird geladen …')); doc.body.appendChild(box);
+    }
+    if (age > 12000 && box.children.length < 2) {
+      box.children[0].textContent = 'Das dauert länger als sonst. Dein Lernstand ist sicher gespeichert.';
+      box.appendChild(node('button', BTN + 'margin-top:14px;width:100%;border:0;background:#17375e;color:#fff', 'Neu laden', P.neuLaden));
+    }
+  }
+  var watch = setInterval(help, 500);
+  // Nach dem Start einmal nachsehen, ob online eine neuere Version liegt. Dann erscheint der Hinweis, auch wenn der Browser die alte festhält.
+  doc.addEventListener && window.addEventListener('load', function () { setTimeout(function () { P.pruefeVersion(function (neu) { if (neu) { stale = true; later = false; look(); } }); }, 4000); });
+})();
+window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); window.GL1PWA.prompt = e; });
+/* Service Worker schon auf der Anmeldeseite anmelden, damit der Browser die App gleich als installierbar erkennt. */
+window.addEventListener('load', function () { var m = document.querySelector('meta[name="gl1-build"]'); if (m && 'serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(window.GL1PWA.beobachte).catch(function () {}); });
+if (window.performance && performance.setResourceTimingBufferSize) performance.setResourceTimingBufferSize(2000);
+</script>
+<!-- PWA:Ende -->
+<meta name="gl1-build" content="2026-12-31-b96f7d4a0a">
+<title>Englisch-Vokabel-App</title>
+<style>
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f4f6fb;color:#1c2330}
+#gate{max-width:380px;margin:12vh auto;padding:24px;background:#fff;border-radius:18px;box-shadow:0 6px 24px rgba(0,0,0,.08)}
+#gate h1{margin:0 0 6px;font-size:22px}
+#gate p{margin:6px 0 14px;color:#566}
+#gate input[type=password]{width:100%;box-sizing:border-box;font-size:18px;padding:12px;border:1px solid #c8d0e0;border-radius:10px}
+#gate label{display:block;margin:12px 0;font-size:15px}
+#gate button{width:100%;font-size:18px;padding:12px;border:0;border-radius:10px;background:#3d6df2;color:#fff;cursor:pointer}
+#gate button:disabled{opacity:.6}
+#gate #again{margin-top:10px;min-height:48px}
+#msg{min-height:1.4em;margin-top:10px;color:#b00020}
+</style>
+</head>
+<body>
+<div id="gate" hidden>
+  <h1>Englisch-Vokabel-App</h1>
+  <p>Familienbereich. Bitte das Passwort eingeben.</p>
+  <form id="f"><input id="pw" type="password" autocomplete="current-password" aria-label="Passwort" autofocus>
+  <label><input id="rem" type="checkbox" checked> Auf diesem Gerät merken</label>
+  <button id="go" type="submit">Öffnen</button></form>
+  <div id="msg" role="status"></div>
+  <button id="again" type="button" hidden>Neu laden</button>
+</div>
+<div id="app"></div>
+<script>
+(function () {
+  'use strict';
+  var SALT = 'Qd129aiZXsnDhAJVyXbZ7w==', ITER = 600000, CHECK = 'qKg+x8Xr6pnpFNXZz1uCs9947tT9YhEYmc+T0g7D9eIjZQ==', KEYSTORE = 'gl1site:key:v1', LOADFAIL = 'laden';
+  var gate = document.getElementById('gate'), msg = document.getElementById('msg'), go = document.getElementById('go');
+  var enc = new TextEncoder(), dec = new TextDecoder();
+  function b64(s) { var r = atob(s), b = new Uint8Array(r.length); for (var i = 0; i < r.length; i++) b[i] = r.charCodeAt(i); return b; }
+  function toB64(u8) { var s = ''; for (var i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]); return btoa(s); }
+  function open(key, buf) { var u = new Uint8Array(buf); return crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(0, 12) }, key, u.slice(12)); }
+  function derive(pw) {
+    return crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveKey'])
+      .then(function (k) { return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(SALT), iterations: ITER }, k, { name: 'AES-GCM', length: 256 }, true, ['decrypt']); });
+  }
+  function verify(key) { return open(key, b64(CHECK)).then(function (p) { if (dec.decode(p) !== 'GL1-OK') throw new Error('x'); return key; }); }
+  function get(f) { return fetch(f).then(function (r) { if (!r.ok) throw new Error(f); return r.arrayBuffer(); }); }
+
+  /*Entpacken:Anfang*/
+  /** gzip ohne Browserhilfe entpacken (RFC 1951/1952), für Browser ohne DecompressionStream. */
+  function inflate(u) {
+    var p = 10, flg = u[3], n = u.length, out = new Uint8Array((u[n - 4] | u[n - 3] << 8 | u[n - 2] << 16 | u[n - 1] << 24) >>> 0), o = 0, bit = 0, cnt = 0, last, type, i, len, sym;
+    if (flg & 4) p += 2 + (u[p] | u[p + 1] << 8);
+    if (flg & 8) while (u[p++]) { /* Name */ }
+    if (flg & 16) while (u[p++]) { /* Kommentar */ }
+    if (flg & 2) p += 2;
+    function bits(k) { while (cnt < k) { if (p >= n) throw new Error('gzip'); bit |= u[p++] << cnt; cnt += 8; } var v = bit & ((1 << k) - 1); bit >>>= k; cnt -= k; return v; }
+    function table(lens) {
+      var count = new Uint16Array(16), offs = new Uint16Array(16), symb = new Uint16Array(lens.length), k;
+      for (k = 0; k < lens.length; k++) count[lens[k]]++;
+      count[0] = 0;
+      for (k = 1; k < 16; k++) offs[k] = offs[k - 1] + count[k - 1];
+      for (k = 0; k < lens.length; k++) if (lens[k]) symb[offs[lens[k]]++] = k;
+      return { c: count, s: symb };
+    }
+    function read(t) {
+      var code = 0, first = 0, index = 0;
+      for (var k = 1; k < 16; k++) { code |= bits(1); var c = t.c[k]; if (code - c < first) return t.s[index + (code - first)]; index += c; first = (first + c) << 1; code <<= 1; }
+      throw new Error('gzip');
+    }
+    var LB = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258], LX = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+    var DB = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+    do {
+      last = bits(1); type = bits(2);
+      if (type === 3) throw new Error('gzip');
+      if (type === 0) { bit = cnt = 0; len = u[p] | u[p + 1] << 8; p += 4; out.set(u.subarray(p, p + len), o); p += len; o += len; continue; }
+      var lens = [], lit, dist;
+      if (type === 1) {
+        for (i = 0; i < 288; i++) lens.push(i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8);
+        lit = table(lens); dist = table([5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5]);
+      } else {
+        var nl = bits(5) + 257, nd = bits(5) + 1, nc = bits(4) + 4, order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15], cl = new Uint8Array(19);
+        for (i = 0; i < nc; i++) cl[order[i]] = bits(3);
+        var ct = table(cl);
+        while (lens.length < nl + nd) {
+          sym = read(ct);
+          if (sym < 16) { lens.push(sym); continue; }
+          var val = sym === 16 ? lens[lens.length - 1] : 0, rep = sym === 16 ? 3 + bits(2) : sym === 17 ? 3 + bits(3) : 11 + bits(7);
+          while (rep--) lens.push(val);
+        }
+        lit = table(lens.slice(0, nl)); dist = table(lens.slice(nl, nl + nd));
+      }
+      while ((sym = read(lit)) !== 256) {
+        if (sym < 256) { out[o++] = sym; continue; }
+        len = LB[sym - 257] + bits(LX[sym - 257]);
+        var ds = read(dist), d = DB[ds] + bits(ds < 4 ? 0 : (ds >> 1) - 1);
+        while (len--) { out[o] = out[o - d]; o++; }
+      }
+    } while (!last);
+    if (o !== out.length) throw new Error('gzip');
+    return out;
+  }
+  /*Entpacken:Ende*/
+  function unzip(buf) {
+    if (window.DecompressionStream && window.Response) {
+      try {
+        return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+          .catch(function () { return inflate(new Uint8Array(buf)); });
+      } catch (e) { /* eigener Weg */ }
+    }
+    return Promise.resolve(buf).then(function (b) { return inflate(new Uint8Array(b)); });
+  }
+  /** Datei holen, entschlüsseln und (falls gepackt) entpacken. */
+  function load(key, f, zipped) { return get(f).then(function (b) { return open(key, b); }).then(function (d) { return zipped ? unzip(d) : d; }); }
+
+  /**
+   * Bilder bei Bedarf. window.GL1_ASSETS[Pfad] liefert die Adresse des entschlüsselten Bildes oder, solange es fehlt, einen
+   * durchsichtigen Platzhalter mit der Bildnummer. Steht ein Platzhalter in der Seite, wird das Bild geholt und eingesetzt.
+   */
+  function images(key, assets) {
+    var BLANK = 'data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 4 3%27/%3E#gl1bild-', ready = {}, busy = {}, group = -1, timer = null, near = null;
+    window.GL1_ASSETS = {};
+    assets.forEach(function (a, i) { Object.defineProperty(window.GL1_ASSETS, a.p, { enumerable: true, get: function () { return ready[i] || BLANK + i; } }); });
+    function nr(img) { var s = img.getAttribute('src') || ''; return s.indexOf(BLANK) === 0 ? Number(s.slice(BLANK.length)) : -1; }
+    function waiting(i) { return Array.prototype.filter.call(document.querySelectorAll('img'), function (m) { return nr(m) === i; }); }
+    /** Dem Service Worker sagen, welches Theme benutzt wird: er hält dessen Bilder (verschlüsselt) offline bereit. */
+    function tell(a) {
+      if (a.g < 0 || a.th !== document.documentElement.getAttribute('data-theme') || !navigator.serviceWorker) return;
+      clearTimeout(timer);
+      if (a.g === group) return;
+      timer = setTimeout(function () {
+        group = a.g;
+        navigator.serviceWorker.ready.then(function (reg) { [reg.active, reg.waiting].forEach(function (w) { if (w) w.postMessage({ type: 'bildgruppe', nr: a.g }); }); }).catch(function () { /* ohne Offline-Nutzung */ });
+      }, 1500);
+    }
+    function fetchImage(i) {
+      var a = assets[i]; if (!a || busy[i]) return;
+      if (ready[i]) { waiting(i).forEach(function (m) { m.src = ready[i]; }); return; }
+      busy[i] = true;
+      load(key, a.f, a.z).then(function (d) {
+        busy[i] = false; ready[i] = URL.createObjectURL(new Blob([d], { type: a.t }));
+        waiting(i).forEach(function (m) { m.src = ready[i]; });
+      }, function () {
+        // Wie bei einem fehlenden Bild: die App blendet es aus. Beim nächsten Zeigen neuer Versuch.
+        busy[i] = false; waiting(i).forEach(function (m) { m.dispatchEvent(new Event('error')); });
+      });
+    }
+    function see(img) {
+      var i = nr(img), a;
+      if (i < 0) { i = Object.keys(ready).filter(function (k) { return ready[k] === img.getAttribute('src'); })[0]; if (i !== undefined) tell(assets[i]); return; }
+      a = assets[i]; if (!a) return;
+      tell(a);
+      if (near && img.getAttribute('loading') === 'lazy') near.observe(img); else fetchImage(i);
+    }
+    window.addEventListener('online', function () { group = -1; }); // offline Verpasstes beim nächsten Bild nachholen
+    if (window.IntersectionObserver) near = new IntersectionObserver(function (list) {
+      list.forEach(function (e) { if (e.isIntersecting) { near.unobserve(e.target); var i = nr(e.target); if (i >= 0) fetchImage(i); } });
+    }, { rootMargin: '400px' });
+    new MutationObserver(function (list) {
+      list.forEach(function (r) {
+        if (r.type === 'attributes') { if (r.target.nodeName === 'IMG') see(r.target); return; }
+        Array.prototype.forEach.call(r.addedNodes, function (n) {
+          if (n.nodeType !== 1) return;
+          if (n.nodeName === 'IMG') see(n); else Array.prototype.forEach.call(n.querySelectorAll('img'), see);
+        });
+      });
+    }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] });
+  }
+
+  function start(key) {
+    msg.style.color = '#566'; msg.textContent = 'Wird geladen …';
+    return load(key, 'd/m.bin', true).then(function (p) {
+      var m = JSON.parse(dec.decode(p)), data = {};
+      return Promise.all(m.styles.concat(m.scripts).map(function (e) { return load(key, e.f, true).then(function (d) { data[e.f] = d; }); })).then(function () {
+        images(key, m.assets);
+        m.styles.forEach(function (s) { var st = document.createElement('style'); st.textContent = dec.decode(data[s.f]); document.head.appendChild(st); });
+        window.GL1_PACKLOAD = function (pp, cb) {
+          var e = (m.packs || []).filter(function (x) { return x.p === pp; })[0];
+          if (!e) { cb(false); return; }
+          load(key, e.f, true).then(function (u) { var sc = document.createElement('script'); sc.text = dec.decode(u); document.head.appendChild(sc); cb(true); }).catch(function () { cb(false); });
+        };
+        gate.remove();
+        m.scripts.forEach(function (s) { var sc = document.createElement('script'); sc.text = dec.decode(data[s.f]); document.body.appendChild(sc); });
+      });
+    }).catch(function () { throw new Error(LOADFAIL); });
+  }
+  var NOLOAD = 'Das Laden hat nicht geklappt. Bitte die Internetverbindung prüfen und auf „Neu laden“ tippen.', again = document.getElementById('again');
+  again.addEventListener('click', function () { if (window.GL1PWA && GL1PWA.neuLaden) GL1PWA.neuLaden(); else location.reload(); });
+  function fail(text) { gate.hidden = false; go.disabled = false; msg.style.color = '#b00020'; msg.textContent = text; again.hidden = text !== NOLOAD; }
+  function unlock(pw, remember) {
+    go.disabled = true; msg.style.color = '#566'; msg.textContent = 'Prüfe …';
+    return derive(pw).then(verify).then(function (key) {
+      if (remember) return crypto.subtle.exportKey('raw', key).then(function (raw) { try { localStorage.setItem(KEYSTORE, toB64(new Uint8Array(raw))); } catch (e) { /* ohne Merken weiter */ } return key; });
+      return key;
+    }).then(start).catch(function (e) { fail(e.message === LOADFAIL ? NOLOAD : 'Das Passwort passt nicht.'); });
+  }
+  if (!window.crypto || !crypto.subtle) { gate.hidden = false; msg.textContent = 'Dieser Browser kann die Seite nicht entschlüsseln. Bitte über https öffnen.'; return; }
+  document.getElementById('f').addEventListener('submit', function (e) { e.preventDefault(); unlock(document.getElementById('pw').value, document.getElementById('rem').checked); });
+  // gemerkter Schlüssel
+  var saved = null; try { saved = localStorage.getItem(KEYSTORE); } catch (e) { /* kein Speicher */ }
+  if (saved) {
+    crypto.subtle.importKey('raw', b64(saved), { name: 'AES-GCM' }, true, ['decrypt']).then(verify).then(start)
+      .catch(function (e) {
+        if (e.message === LOADFAIL) { fail(NOLOAD); return; } // der gemerkte Schlüssel stimmt und bleibt
+        try { localStorage.removeItem(KEYSTORE); } catch (e) { /* egal */ } gate.hidden = false;
+      });
+  } else gate.hidden = false;
+})();
+</script>
+</body>
+</html>
